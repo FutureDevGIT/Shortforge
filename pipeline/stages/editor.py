@@ -14,7 +14,9 @@ class EditorStage(BaseStage):
             
         logger.info("Starting video editing with MAXIMUM QUALITY...")
         
-        os.makedirs(settings.OUTPUT_DIR, exist_ok=True)
+        # Create base output directory for this job
+        job_output_dir = settings.OUTPUT_DIR / f"job_{job.id[:8]}"
+        os.makedirs(job_output_dir, exist_ok=True)
         
         # Get source video info
         probe_cmd = ['ffprobe', '-v', 'error', '-select_streams', 'v:0',
@@ -34,8 +36,14 @@ class EditorStage(BaseStage):
         output_clips = []
         
         for i, clip in enumerate(job.selected_clips):
-            clip_num = f"{i+1:02d}"
-            output_filename = str(settings.OUTPUT_DIR / f"clip_{clip_num}.mp4")
+            clip_num = i + 1
+            
+            # Create individual directory for each clip
+            clip_dir = job_output_dir / f"clip_{clip_num:02d}"
+            os.makedirs(clip_dir, exist_ok=True)
+            
+            # Simple filename inside the directory
+            output_filename = str(clip_dir / "video.mp4")
             
             duration = clip.end_time - clip.start_time
             
@@ -55,7 +63,7 @@ class EditorStage(BaseStage):
                 crop_y = (src_height - crop_height) // 2
             
             # Ensure even dimensions
-            crop_width &= ~1  # Round down to even
+            crop_width &= ~1
             crop_height &= ~1
             crop_x &= ~1
             crop_y &= ~1
@@ -71,20 +79,19 @@ class EditorStage(BaseStage):
             # ULTRA HIGH QUALITY filter chain
             filter_chain = (
                 f"crop={crop_width}:{crop_height}:{crop_x}:{crop_y},"
-                f"scale={out_width}:{out_height}:flags=lanczos:force_original_aspect_ratio=disable,"  # High quality upscale
-                f"unsharp=5:5:1.0:5:5:0.5,"  # Sharpening
-                f"eq=contrast=1.05:saturation=1.1,"  # Slight color enhancement
+                f"scale={out_width}:{out_height}:flags=lanczos:force_original_aspect_ratio=disable,"
+                f"unsharp=5:5:1.0:5:5:0.5,"
+                f"eq=contrast=1.05:saturation=1.1,"
                 f"format=yuv420p"
             )
             
-            # Calculate target bitrate based on source quality
-            # Aim for 8-12 Mbps for 1080p vertical
+            # Calculate target bitrate
             target_bitrate = "10M"
-            if src_height >= 2160:  # 4K source
+            if src_height >= 2160:
                 target_bitrate = "20M"
-            elif src_height >= 1440:  # 2K source
+            elif src_height >= 1440:
                 target_bitrate = "15M"
-            elif src_height >= 1080:  # 1080p source
+            elif src_height >= 1080:
                 target_bitrate = "12M"
             
             cmd = [
@@ -94,15 +101,15 @@ class EditorStage(BaseStage):
                 '-t', str(duration),
                 '-vf', filter_chain,
                 '-c:v', 'libx264',
-                '-preset', 'veryslow',      # Maximum compression quality
-                '-crf', '17',               # Near-lossless (lower = better)
+                '-preset', 'slow',
+                '-crf', '18',
                 '-maxrate', target_bitrate,
                 '-bufsize', '20M',
                 '-pix_fmt', 'yuv420p',
                 '-movflags', '+faststart',
                 '-c:a', 'aac',
-                '-b:a', '256k',             # High quality audio
-                '-ar', '48000',             # Standard audio rate
+                '-b:a', '256k',
+                '-ar', '48000',
                 '-y', output_filename
             ]
             
@@ -111,11 +118,10 @@ class EditorStage(BaseStage):
             try:
                 result = subprocess.run(cmd, check=True, capture_output=True, text=True)
                 
-                # Verify output file
                 if os.path.exists(output_filename):
                     size_mb = os.path.getsize(output_filename) / (1024*1024)
-                    logger.info(f"✓ Clip {clip_num} complete: {size_mb:.1f} MB")
-                    output_clips.append(output_filename)
+                    logger.info(f"✓ Clip {clip_num} complete: {size_mb:.1f} MB → {clip_dir}")
+                    output_clips.append(str(clip_dir))  # Store directory path
                 else:
                     raise Exception("Output file not created")
                     
@@ -124,5 +130,5 @@ class EditorStage(BaseStage):
                 raise
         
         job.exported_files = output_clips
-        logger.info(f"All clips complete: {len(output_clips)} files at 1080p")
+        logger.info(f"Editing complete: {len(output_clips)} clips in separate directories")
         return job

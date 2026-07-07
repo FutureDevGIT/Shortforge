@@ -1,5 +1,6 @@
 import subprocess
 import os
+from pathlib import Path
 from shortforge.pipeline.base_stage import BaseStage
 from shortforge.models import VideoJob
 from shortforge.logger_config import logger
@@ -16,16 +17,17 @@ class SubtitleBurnerStage(BaseStage):
         
         final_outputs = []
         
-        for i, video_path in enumerate(job.exported_files):
+        for i, clip_dir in enumerate(job.exported_files):
             if i >= len(job.selected_clips):
                 break
                 
             clip = job.selected_clips[i]
+            clip_num = i + 1
             
-            # Sequential naming matches editor output
-            clip_num = f"{i+1:02d}"
-            ass_path = video_path.replace(f'clip_{clip_num}.mp4', f'clip_{clip_num}.ass')
-            output_path = video_path.replace('.mp4', '_subtitled.mp4')
+            # Paths based on directory structure
+            clip_path = Path(clip_dir) / "video.mp4"
+            ass_path = Path(clip_dir) / "subtitles.ass"
+            output_path = Path(clip_dir) / "video_subtitled.mp4"
             
             ass_content = self._generate_ass_for_clip(clip, job.transcript)
             
@@ -33,41 +35,41 @@ class SubtitleBurnerStage(BaseStage):
                 f.write(ass_content)
             
             # Escape path for FFmpeg
-            ass_path_escaped = ass_path.replace('\\', '/').replace(':', '\\:')
+            ass_path_escaped = str(ass_path).replace('\\', '/').replace(':', '\\:')
             
             cmd = [
                 'ffmpeg',
-                '-i', video_path,
+                '-i', str(clip_path),
                 '-vf', f"ass='{ass_path_escaped}'",
                 '-c:v', 'libx264',
                 '-preset', 'fast',
                 '-crf', '18',
                 '-c:a', 'copy',
-                '-y', output_path
+                '-y', str(output_path)
             ]
             
             try:
                 result = subprocess.run(cmd, check=True, capture_output=True, text=True)
-                final_outputs.append(output_path)
                 
-                # Cleanup intermediate files
-                os.remove(video_path)
+                # Replace original with subtitled version
+                os.remove(clip_path)
+                os.rename(output_path, clip_path)
                 os.remove(ass_path)
                 
+                final_outputs.append(clip_dir)
                 logger.info(f"✓ Subtitles burned for clip {clip_num}")
             except subprocess.CalledProcessError as e:
                 logger.error(f"Subtitle burn failed: {e.stderr[:500]}")
-                final_outputs.append(video_path)
+                final_outputs.append(clip_dir)
         
         job.exported_files = final_outputs
         return job
     
     def _generate_ass_for_clip(self, clip, transcript):
-        """Generate ASS format subtitles optimized for 1080x1920 vertical video."""
+        """Generate ASS format subtitles centered for 1080x1920 vertical video."""
         
-        # Larger font for 1080p vertical
         header = """[Script Info]
-Title: ShortForge
+Title: ShortForge Vertical
 ScriptType: v4.00+
 WrapStyle: 0
 ScaledBorderAndShadow: yes
@@ -77,7 +79,7 @@ PlayResY: 1920
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Default,Arial,72,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,6,0,2,40,40,500,1
+Style: Default,Arial,80,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,-1,0,0,0,100,100,0,0,1,6,0,5,100,100,960,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -95,6 +97,11 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                     end_str = self._to_ass_time(end)
                     
                     text = seg.text.strip().replace('\\', '\\\\').replace('{', '\\{').replace('}', '\\}')
+                    
+                    words = text.split()
+                    if len(words) > 6:
+                        mid = len(words) // 2
+                        text = ' '.join(words[:mid]) + '\\N' + ' '.join(words[mid:])
                     
                     events.append(f"Dialogue: 0,{start_str},{end_str},Default,,0,0,0,,{text}")
         

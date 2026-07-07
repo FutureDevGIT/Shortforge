@@ -1,33 +1,33 @@
-from shortforge.models import VideoJob, JobStatus  
-from shortforge.logger_config import logger  
-from datetime import datetime  
-  
-class Pipeline:  
-    def __init__(self, stages):  
-        self.stages = stages  
-        self.logger = logger  
-  
-    def run(self, job: VideoJob):  
-        self.logger.info(f"Starting pipeline for job {job.id}")  
-        job.status = JobStatus.PROCESSING  
-          
-        try:  
-            for stage in self.stages:  
-                self.logger.info(f"Executing stage: {stage.__class__.__name__}")  
-                try:  
-                    job = stage.execute(job)  
-                except Exception as e:  
-                    stage.on_failure(job, e)  
-                    self.logger.error(f"Stage {stage.__class__.__name__} failed: {e}")  
-                    raise  
-              
-            job.status = JobStatus.COMPLETED  
-            job.completed_at = datetime.now()  
-            self.logger.info(f"Pipeline completed successfully for job {job.id}")  
-              
-        except Exception as e:  
-            job.status = JobStatus.FAILED  
-            job.error_message = str(e)  
-            self.logger.error(f"Pipeline failed for job {job.id}: {e}")  
-              
-        return job  
+import time
+from datetime import datetime
+
+from shortforge.logger_config import logger
+from shortforge.models import JobStatus, VideoJob
+
+
+class Pipeline:
+    def __init__(self, stages: list):
+        self.stages = stages
+
+    def run(self, job: VideoJob) -> VideoJob:
+        logger.info(f"Pipeline starting — job {job.id}")
+        job.status = JobStatus.PROCESSING
+
+        try:
+            for stage in self.stages:
+                start = time.perf_counter()
+                job = stage.run(job)   # BaseStage.run() handles hooks + logging
+                elapsed = time.perf_counter() - start
+                logger.info(f"[{stage.name}] completed in {elapsed:.1f}s")
+
+            job.status = JobStatus.COMPLETED
+            job.completed_at = datetime.now()
+            logger.info(f"Pipeline completed — job {job.id}")
+
+        except Exception as e:
+            job.status = JobStatus.FAILED
+            job.error_message = str(e)
+            logger.error(f"Pipeline failed — job {job.id}: {e}")
+            raise  # let main.py decide how to surface this
+
+        return job

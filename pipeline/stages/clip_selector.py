@@ -19,29 +19,46 @@ class ClipSelectorStage(BaseStage):
         video_duration = job.transcript[-1].end
         logger.info(f"Video duration: {video_duration:.2f} seconds")
 
-        # Score each segment based on content analysis
+        # Score each segment based on content heuristics
         scored_segments = []
         for i, segment in enumerate(job.transcript):
-            # Improved scoring: longer segments with more content score higher
-            length_score = min(segment.end - segment.start, 10) / 10  # Max 10s bonus
-            content_score = len(segment.text.split()) / 20  # Words per segment
+            # Content-based scoring (no AI needed)
+            text = segment.text.lower()
+            score = 0.5  # Base score
             
-            # Mock AI score with some randomness but weighted by content
-            base_score = random.uniform(0.4, 0.9)
-            final_score = min(0.99, base_score + length_score * 0.1 + content_score * 0.1)
+            # Boost score for engaging content indicators
+            engaging_words = ['amazing', 'incredible', 'shocking', 'secret', 'truth', 
+                            'never', 'always', 'best', 'worst', 'most', 'money',
+                            'free', 'hack', 'tip', 'trick', 'learn', 'discover']
+            
+            for word in engaging_words:
+                if word in text:
+                    score += 0.15
+            
+            # Longer segments with substance score higher
+            word_count = len(segment.text.split())
+            if 10 <= word_count <= 50:
+                score += 0.1
+            
+            # Questions create engagement
+            if '?' in segment.text:
+                score += 0.1
+            
+            # Cap at 0.95
+            score = min(0.95, score + random.uniform(0, 0.1))
             
             scored_segments.append({
                 "index": i,
-                "score": final_score,
+                "score": score,
                 "segment": segment
             })
         
         # Sort by score (highest first)
         scored_segments.sort(key=lambda x: x["score"], reverse=True)
         
-        # Select clips ensuring no overlaps and reasonable duration
+        # Select clips ensuring no overlaps
         selected_clips = []
-        used_ranges = []  # Track used time ranges to avoid overlaps
+        used_ranges = []
         
         max_clips = min(5, len(scored_segments))
         
@@ -92,7 +109,7 @@ class ClipSelectorStage(BaseStage):
                     virality=item["score"],
                     final_score=item["score"]
                 ),
-                reason=f"AI selected: {len(clip_texts)} segments, duration {clip_end-clip_start:.1f}s"
+                reason=f"Heuristic score: {len(clip_texts)} segments, {clip_end-clip_start:.1f}s"
             )
             
             selected_clips.append(clip)
